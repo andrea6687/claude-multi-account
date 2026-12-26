@@ -166,8 +166,21 @@ copy_running() {
   ps -axo command= | grep -F -- "$needle" | grep -qvF -- grep
 }
 
+# Is any process using this data folder? With the color "none" the second app
+# runs from the original Claude.app, so its own path is not enough to spot it.
+data_in_use() {
+  local dir="${1%/}" cmd
+  [ -n "$dir" ] || return 1
+  while IFS= read -r cmd; do
+    case "$cmd " in
+      *"--user-data-dir=$dir "|*"--user-data-dir=$dir --"*) return 0 ;;
+    esac
+  done < <(ps -axww -o command=)
+  return 1
+}
+
 require_not_running() {
-  local extra_copia="${1-}" extra_motore="${2-}" p
+  local extra_copia="${1-}" extra_motore="${2-}" extra_dati="${3-}" p
   local -a needles=()
   needles+=("$NEW_COPIA/Contents/MacOS/")
   needles+=("$OLD_NESTED/$NOME.app/Contents/MacOS/")
@@ -180,6 +193,11 @@ require_not_running() {
   fi
   for p in "${needles[@]}"; do
     if copy_running "$p"; then
+      die "❌ Quit \"$NOME\" (Cmd+Q) and run this again." "❌ Chiudi \"$NOME\" (Cmd+Q) e rilancia."
+    fi
+  done
+  for p in "$NEW_DATI" "$extra_dati"; do
+    if data_in_use "$p"; then
       die "❌ Quit \"$NOME\" (Cmd+Q) and run this again." "❌ Chiudi \"$NOME\" (Cmd+Q) e rilancia."
     fi
   done
@@ -205,8 +223,20 @@ dir_empty() {
   return 0
 }
 
-stop_agent() {
-  launchctl bootout "gui/$(id -u)/$AGENT_LABEL" 2>/dev/null || launchctl unload "$AGENT_PLIST" 2>/dev/null || true
+# Stop and delete the guard of this app. Older versions used a label that similar
+# names shared ("Claude 2", "Claude-2"): remove that one only if it is ours.
+remove_agent() {
+  AGENT_REMOVED=0
+  if [ -f "$AGENT_PLIST" ]; then
+    launchctl bootout "gui/$(id -u)/$AGENT_LABEL" 2>/dev/null || launchctl unload "$AGENT_PLIST" 2>/dev/null || true
+    rm -f -- "$AGENT_PLIST"
+    AGENT_REMOVED=1
+  fi
+  if [ -f "$OLD_AGENT_PLIST" ] && grep -qiF -- "<string>$APP/Contents/Resources/guard.sh</string>" "$OLD_AGENT_PLIST"; then
+    launchctl bootout "gui/$(id -u)/$OLD_AGENT_LABEL" 2>/dev/null || launchctl unload "$OLD_AGENT_PLIST" 2>/dev/null || true
+    rm -f -- "$OLD_AGENT_PLIST" "$OLD_LOGFILE"
+    AGENT_REMOVED=1
+  fi
 }
 
 restart_dock() {
@@ -239,17 +269,14 @@ do_uninstall() {
     existing_motore=$(launcher_setting "$APP" MOTORE)
     existing_copia=$(launcher_setting "$APP" COPIA)
   fi
-  require_not_running "$existing_copia" "$existing_motore"
+  require_not_running "$existing_copia" "$existing_motore" "$existing_dati"
 
-  stop_agent
-  if [ -f "$AGENT_PLIST" ]; then
-    rm -f -- "$AGENT_PLIST"
+  remove_agent
+  if [ "$AGENT_REMOVED" -eq 1 ]; then
     removed_any=1
   fi
-  if [ -f "$LOGFILE" ]; then
-    rm -f -- "$LOGFILE"
-    rmdir -- "$PREFIX/logs" 2>/dev/null || true
-  fi
+  rm -f -- "$LOGFILE"
+  rmdir -- "$PREFIX/logs" 2>/dev/null || true
 
   if [ -e "$APP" ]; then
     rm_tree "$APP"
@@ -403,12 +430,15 @@ if [[ ! "$NOME" =~ ^[A-Za-z0-9\ _-]+$ ]]; then
 fi
 NOME_LC=$(printf '%s' "$NOME" | tr '[:upper:]' '[:lower:]')
 case "$NOME_LC" in
-  claude|anthropicclaude)
+  # "apps" and "logs" are folders this tool uses next to the data folders.
+  claude|anthropicclaude|apps|logs)
     die "❌ This name is reserved. Choose another one." "❌ Questo nome è riservato. Scegline un altro."
     ;;
 esac
-ID=$(printf '%s' "$NOME" | tr -cd '[:alnum:]' | tr '[:upper:]' '[:lower:]')
-if [ -z "$ID" ]; then
+OLD_ID=$(printf '%s' "$NOME" | tr -cd '[:alnum:]' | tr '[:upper:]' '[:lower:]')
+# Different names must give different IDs: "Claude 2" -> claude.2, "Claude-2" -> claude-2.
+ID=$(printf '%s' "$NOME_LC" | tr ' ' '.')
+if [ -z "$OLD_ID" ]; then
   die "❌ The name needs at least one letter or number." "❌ Il nome deve contenere almeno una lettera o un numero."
 fi
 
@@ -419,9 +449,12 @@ NEW_DATI="$PREFIX/$NOME"
 NEW_COPIA="$APPS/$NOME.app"
 OLD_NESTED="$PREFIX/$NOME/app"
 LEGACY_MOTORE="$HOME/Library/Application Support/$NOME (app)"
-AGENT_LABEL="local.claude-multi-account.$ID"
+AGENT_LABEL="local.claude-multi-account.app.$ID"
 AGENT_PLIST="$HOME/Library/LaunchAgents/$AGENT_LABEL.plist"
 LOGFILE="$PREFIX/logs/$ID.log"
+OLD_AGENT_LABEL="local.claude-multi-account.$OLD_ID"
+OLD_AGENT_PLIST="$HOME/Library/LaunchAgents/$OLD_AGENT_LABEL.plist"
+OLD_LOGFILE="$PREFIX/logs/$OLD_ID.log"
 if [ "$NEW_DATI" = "$PREFIX" ] || [ "$NEW_DATI" = "$APPS" ]; then
   die "❌ This name is reserved. Choose another one." "❌ Questo nome è riservato. Scegline un altro."
 fi
@@ -466,8 +499,8 @@ if [ -e "$APP" ]; then
     DATI="$EXISTING_DATI"
   fi
 fi
-require_not_running "$EXISTING_COPIA" "$EXISTING_MOTORE"
-stop_agent
+require_not_running "$EXISTING_COPIA" "$EXISTING_MOTORE" "$EXISTING_DATI"
+remove_agent
 
 if [ -d "$LEGACY_MOTORE" ]; then
   if [ "$EXISTING_MOTORE" = "$LEGACY_MOTORE" ] || [ -f "$LEGACY_MOTORE/colora.js" ]; then

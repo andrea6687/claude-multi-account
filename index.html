@@ -189,7 +189,7 @@ const TEXT = {
     s1: "Step 1", s2: "Step 2", s3: "Step 3", s4: "Step 4",
     os: "Your computer", name: "Name of the new app", color: "Icon color", run: "Copy and run the command",
     hintOk: "Letters, numbers, spaces, dashes.", hintBad: "Use only letters, numbers, spaces, - and _",
-    hintReserved: "Claude and AnthropicClaude are reserved names.",
+    hintReserved: "This name is reserved. Choose another one.",
     hintId: "Use at least one letter or number.",
     fixName: "Fix the name in step 2.",
     remove: "Remove",
@@ -211,7 +211,7 @@ const TEXT = {
     s1: "Passo 1", s2: "Passo 2", s3: "Passo 3", s4: "Passo 4",
     os: "Il tuo computer", name: "Nome della nuova app", color: "Colore dell'icona", run: "Copia ed esegui il comando",
     hintOk: "Lettere, numeri, spazi, trattini.", hintBad: "Usa solo lettere, numeri, spazi, - e _",
-    hintReserved: "I nomi Claude e AnthropicClaude sono riservati.",
+    hintReserved: "Questo nome è riservato. Scegline un altro.",
     hintId: "Serve almeno una lettera o un numero.",
     fixName: "Correggi il nome al passo 2.",
     remove: "Rimuovi",
@@ -245,6 +245,7 @@ function nameProblem(n) {
   if (!t) return "";
   if (!/^[A-Za-z0-9 _-]+$/.test(t)) return "bad";
   if (/^(claude|anthropicclaude)$/i.test(t)) return "reserved";
+  if (state.os === "mac" && /^(apps|logs)$/i.test(t)) return "reserved";
   if (!/[A-Za-z0-9]/.test(t)) return "id";
   return "";
 }
