@@ -645,6 +645,18 @@ if [ -z "$GRADI" ]; then
   exec open -n -a "$SRC" --args --user-data-dir="$DATI"
 fi
 
+# The copy is deleted and rebuilt below: only ever touch a copy inside our
+# own apps folder. With an unexpected path, launch Claude directly instead.
+case "$COPIA" in
+  */../*|*/..) COPIA_OK=0 ;;
+  "$HOME/Library/Application Support/ClaudeMultiAccount/apps/"?*.app) COPIA_OK=1 ;;
+  *) COPIA_OK=0 ;;
+esac
+if [ "$COPIA_OK" != 1 ]; then
+  log "unsafe copy path in config, launching Claude directly: $COPIA"
+  exec open -n -a "$SRC" --args --user-data-dir="$DATI"
+fi
+
 # Already running the right way: just bring it to the front.
 if [ -n "$(copy_pids good)" ]; then
   exec open -a "$COPIA"
